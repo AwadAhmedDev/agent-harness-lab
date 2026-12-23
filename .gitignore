@@ -17,3 +17,6 @@ coverage/
 # Fichiers système
 .DS_Store
 Thumbs.db
+
+# Données locales des outils et agents
+.omc/
