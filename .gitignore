@@ -1,0 +1,19 @@
+
+# Dépendances
+node_modules/
+
+# Fichiers générés
+dist/
+coverage/
+
+# Fichiers secrets
+.env
+.env.*
+!.env.example
+
+# Journaux
+*.log
+
+# Fichiers système
+.DS_Store
+Thumbs.db
