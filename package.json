@@ -6,7 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.{ts,mjs}\" \".claude/hooks/*.cjs\" package.json tsconfig.json"
+    "format:check": "prettier --check \"src/**/*.ts\" \"evals/**/*.ts\" \"tests/**/*.{ts,mjs}\" \".claude/hooks/*.cjs\" package.json tsconfig.json"
   },
   "keywords": [],
   "author": "",
