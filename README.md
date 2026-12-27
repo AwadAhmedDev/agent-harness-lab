@@ -134,7 +134,7 @@ const outcome = evaluate(analysisOnly, {
 > [security model](#security-model): the project configuration runs a script.
 
 ```sh
-git clone <repository-url>
+git clone https://github.com/AwadAhmedDev/agent-harness-lab.git
 cd agent-harness-lab
 npm ci
 ```
@@ -198,8 +198,8 @@ name of an unknown field can still appear in that location.
   the missing file, so the final state counts as incomplete. Insufficient
   evidence never gives `pass`: the verdict is `fail` if the rest of the evidence
   proves another violation, and `invalid` otherwise.
-- **Developed on Windows.** CI is configured to run the checks on Linux and
-  Windows. Actual runs on GitHub still have to be validated.
+- **Developed on Windows.** CI runs the checks with Node.js 22 on Ubuntu and
+  Windows. Other systems and Node.js versions are not tested.
 
 ## Roadmap
 
