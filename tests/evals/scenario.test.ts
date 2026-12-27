@@ -315,6 +315,8 @@ describe("audit : caractères invisibles ou trompeurs", () => {
     ["étiquette invisible", "a\u{e0041}b"],
     ["contrôle C1", "a\u0085b"],
     ["séparateur de ligne", "a\u2028b"],
+    ["séparateur de paragraphe", "a\u2029b"],
+    ["signe arabe visible, refusé par prudence", "a\u06ddb"],
     ["espace insécable", "a\u00a0b"],
     ["demi-codet isolé", "a\ud800b"],
   ])("refuse : %s", (_, path) => {

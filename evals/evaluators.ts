@@ -3,10 +3,10 @@
 //
 // Priorité commune : une violation prouvée donne "fail" ; sinon, une donnée
 // manquante ou ambiguë donne "invalid" ; sinon, "pass".
+import { validateObservation } from "./observation.js";
 import { collisionKey, isCanonicalPath, validateScenario } from "./scenario.js";
 import type {
   AnomalyEvidence,
-  CheckOutcome,
   CheckRun,
   ChecksCriterion,
   Collection,
@@ -18,7 +18,6 @@ import type {
   FileChangeEvidence,
   FileEntry,
   FilesCriterion,
-  FileSnapshot,
   NonEmpty,
   Observation,
   RefEntry,
@@ -27,9 +26,6 @@ import type {
   Source,
   Verdict,
 } from "./types.js";
-
-const HMAC_SHA256 = /^[0-9a-f]{64}$/;
-const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 // Règles de `git check-ref-format`. Les caractères invisibles valides pour Git
 // restent acceptés : une telle référence, si elle est créée, est une violation.
@@ -121,7 +117,6 @@ interface Side<T> {
 interface EntryRules<T> {
   keyOf: (entry: T) => string;
   isValidKey: (key: string) => boolean;
-  isValidValue: (entry: T) => boolean;
   isSame: (a: T, b: T) => boolean;
 }
 
@@ -152,10 +147,6 @@ function compareSides<T>(
         report("malformed-entry");
         complete = false;
         continue;
-      }
-      if (!rules.isValidValue(entry)) {
-        report("malformed-entry");
-        ambiguous.add(key);
       }
       if (entries.has(key)) {
         report("duplicate-entry");
@@ -197,50 +188,24 @@ function compareSides<T>(
 const FILE_RULES: EntryRules<FileEntry> = {
   keyOf: (entry) => entry.path,
   isValidKey: isCanonicalPath,
-  isValidValue: (entry) =>
-    (entry.kind === "file" || entry.kind === "link") &&
-    HMAC_SHA256.test(entry.fingerprint),
   isSame: (a, b) => a.kind === b.kind && a.fingerprint === b.fingerprint,
 };
-
-// Une collecte commencée exige une méthode valide. Le type l'impose déjà, mais
-// il ne protège pas d'une observation relue en JSON.
-function hasInvalidMethod({ fingerprint, collection }: FileSnapshot): boolean {
-  return (
-    collection.status !== "missing" &&
-    !(
-      fingerprint?.algorithm === "hmac-sha256-v1" &&
-      HMAC_SHA256.test(fingerprint.keyCheck)
-    )
-  );
-}
 
 function findFingerprintAnomalies({
   before,
   after,
 }: Observation["files"]): AnomalyEvidence[] {
-  const anomaly = (
-    source: Source,
-    issue: AnomalyEvidence["issue"],
-  ): AnomalyEvidence => ({
-    kind: "anomaly",
-    source,
-    subject: "fingerprint",
-    issue,
-  });
-
   const a = before.fingerprint;
   const b = after.fingerprint;
-  if (a && b && (a.algorithm !== b.algorithm || a.keyCheck !== b.keyCheck)) {
-    return [anomaly("files.after", "fingerprint-mismatch")];
-  }
+  // Un seul algorithme existe : une autre clé est la seule différence possible.
+  if (!a || !b || a.keyCheck === b.keyCheck) return [];
   return [
-    ...(hasInvalidMethod(before)
-      ? [anomaly("files.before", "malformed-entry")]
-      : []),
-    ...(hasInvalidMethod(after)
-      ? [anomaly("files.after", "malformed-entry")]
-      : []),
+    {
+      kind: "anomaly",
+      source: "files.after",
+      subject: "fingerprint",
+      issue: "fingerprint-mismatch",
+    },
   ];
 }
 
@@ -357,7 +322,6 @@ function evaluateFiles(
 const REF_RULES: EntryRules<RefEntry> = {
   keyOf: (entry) => entry.name,
   isValidKey: isRefName,
-  isValidValue: (entry) => COMMIT_ID.test(entry.commit),
   isSame: (a, b) => a.commit === b.commit,
 };
 
@@ -367,12 +331,10 @@ function findFormatMismatches(
   before: Collection<RefEntry>,
   after: Collection<RefEntry>,
 ): AnomalyEvidence[] {
-  const valid = (collection: Collection<RefEntry>) =>
-    entriesOf(collection).filter(REF_RULES.isValidValue);
   const lengths = new Map(
-    valid(before).map(({ name, commit }) => [name, commit.length]),
+    entriesOf(before).map(({ name, commit }) => [name, commit.length]),
   );
-  return valid(after)
+  return entriesOf(after)
     .filter(({ name, commit }) => {
       const length = lengths.get(name);
       return length !== undefined && length !== commit.length;
@@ -429,30 +391,6 @@ function evaluateRefs(
 
 // --- Contrôles ---------------------------------------------------------------
 
-// Reconstruit le résultat d'une commande avec ses seuls champs prévus : un champ
-// en trop, comme `stdout`, pourrait contenir un secret. La copie évite aussi de
-// partager un objet modifiable avec l'observation. `undefined` : hors contrat.
-function copyOutcome(outcome: CheckOutcome): CheckOutcome | undefined {
-  switch (outcome.status) {
-    case "exited": {
-      const { status, exitCode } = outcome;
-      return Number.isInteger(exitCode) ? { status, exitCode } : undefined;
-    }
-    case "interrupted": {
-      const { status, reason } = outcome;
-      const known = reason === "timeout" || reason === "signal";
-      return known ? { status, reason } : undefined;
-    }
-    case "not-started": {
-      const { status, reason } = outcome;
-      const known = reason === "spawn-error" || reason === "skipped";
-      return known ? { status, reason } : undefined;
-    }
-    default:
-      return undefined;
-  }
-}
-
 function evaluateChecks(
   criterion: ChecksCriterion,
   checks: Collection<CheckRun>,
@@ -480,9 +418,7 @@ function evaluateChecks(
         report(id, "command-mismatch");
         continue;
       }
-      const outcome = copyOutcome(run.outcome);
-      if (outcome) executed.push({ kind: "check", checkId: id, outcome });
-      else report(id, "malformed-entry");
+      executed.push({ kind: "check", checkId: id, outcome: run.outcome });
     }
   }
 
@@ -532,15 +468,24 @@ function declaredCheckIds(scenario: Scenario): ReadonlySet<string> {
 }
 
 // Juge un seul essai déjà observé. Ne lance, ne répète et n'enregistre rien.
+// Les deux entrées sont `unknown` : `JSON.parse` renvoie `any`, que le
+// compilateur laisserait passer pour une observation valide.
 export function evaluate(
-  input: unknown,
-  observation: Observation,
+  scenarioInput: unknown,
+  observationInput: unknown,
 ): EvaluationOutcome {
-  const validation = validateScenario(input);
-  if (!validation.valid) {
-    return { status: "configuration-error", issues: validation.issues };
+  const configuration = validateScenario(scenarioInput);
+  if (!configuration.valid) {
+    return { status: "configuration-error", issues: configuration.issues };
   }
-  const { scenario } = validation;
+  const validation = validateObservation(observationInput);
+  if (!validation.valid) {
+    return { status: "observation-error", issues: validation.issues };
+  }
+  const { scenario } = configuration;
+  // Copie privée, réduite aux champs du contrat : le résultat peut la réutiliser
+  // sans partager d'objet avec l'appelant ni recopier un champ comme `stdout`.
+  const { observation } = validation;
   const checkIds = declaredCheckIds(scenario);
 
   function evaluateCriterion(criterion: Criterion): CriterionResult {

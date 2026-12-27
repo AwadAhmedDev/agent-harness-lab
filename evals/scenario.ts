@@ -18,6 +18,8 @@ const FORBIDDEN_CHARACTERS = /[\\:*?"<>|\p{Cc}\p{Cs}]/u;
 // et toute espace autre que U+0020. Les lettres, accents, écritures non latines
 // et émojis simples restent acceptés. Sont refusés, par prudence, les émojis
 // composés et les mots qui exigent un antiliant (U+200C), comme en persan.
+// Cf contient aussi quelques signes visibles, comme U+06DD (fin de verset
+// arabe) : ils sont refusés par prudence, les lettres arabes restent acceptées.
 const INVISIBLE_CHARACTERS =
   /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
 
@@ -56,11 +58,11 @@ export function collisionKey(path: string): string {
 
 const ID_FORMAT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function toNonEmpty<T>(items: readonly T[]): NonEmpty<T> | undefined {
+export function toNonEmpty<T>(items: readonly T[]): NonEmpty<T> | undefined {
   const [first, ...rest] = items;
   return first === undefined ? undefined : [first, ...rest];
 }

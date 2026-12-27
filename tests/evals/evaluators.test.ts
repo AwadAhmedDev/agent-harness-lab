@@ -13,6 +13,7 @@ import type {
   FileSnapshot,
   FingerprintMethod,
   Observation,
+  ObservationIssue,
   RefEntry,
   ScenarioResult,
 } from "../../evals/types.js";
@@ -83,6 +84,20 @@ function evaluateOne(
   observation: Partial<Observation>,
 ): CriterionResult {
   return evaluateAll([criterion], observation).results[0];
+}
+
+// Vérifie qu'une observation hors contrat est refusée sans aucun verdict.
+function expectRejected(
+  criterion: Criterion,
+  observation: Partial<Observation>,
+  code: ObservationIssue["code"],
+  ...locations: string[]
+): void {
+  const scenario = { id: "exemple", prompt: "x", criteria: [criterion] };
+  expect(evaluate(scenario, { ...nothing, ...observation })).toEqual({
+    status: "observation-error",
+    issues: locations.map((location) => ({ location, code })),
+  });
 }
 
 // Le résultat sans les preuves d'état des collectes, vérifiées à part.
@@ -381,18 +396,21 @@ describe("only-allowed-files-changed : chemins ambigus ou malformés", () => {
       snapshot(file("COM\u00b9.txt")),
       [anomaly(A, "COM\u00b9.txt", "malformed-entry")],
     ],
-    [
-      "empreinte malformée",
-      [],
-      snapshot(lower),
-      snapshot(file("src/a.ts", "ABC")),
-      [anomaly(A, "src/a.ts", "malformed-entry")],
-    ],
   ])("invalide : %s", (_, allowed, before, after, facts) => {
     expect(compareFiles(allowed, before, after)).toEqual({
       verdict: "invalid",
       facts,
     });
+  });
+
+  it("refuse une empreinte malformée", () => {
+    const after = snapshot(file("src/a.ts", "ABC"));
+    expectRejected(
+      filesCriterion(),
+      { files: { before: snapshot(lower), after } },
+      "invalid-format",
+      "files.after.collection.entries[0].fingerprint",
+    );
   });
 
   it("échoue si une violation est prouvée sur un autre chemin", () => {
@@ -450,26 +468,28 @@ describe("only-allowed-files-changed : cohérence des empreintes", () => {
     });
   });
 
-  it("invalide un algorithme différent", () => {
+  it("refuse un algorithme différent", () => {
     // @ts-expect-error : un seul algorithme est accepté par le contrat.
     const other: FingerprintMethod = { ...METHOD, algorithm: "md5" };
-    expect(compareFiles([], snapshot(a), withMethod(other, a))).toEqual({
-      verdict: "invalid",
-      facts: [mismatch],
-    });
+    expectRejected(
+      filesCriterion(),
+      { files: { before: snapshot(a), after: withMethod(other, a) } },
+      "invalid-structure",
+      "files.after.fingerprint.algorithm",
+    );
   });
 
   it.each(["", "a".repeat(63), "A".repeat(64)])(
-    "invalide deux keyCheck identiques mais malformés : %j",
+    "refuse deux keyCheck identiques mais malformés : %j",
     (keyCheck) => {
       const same = withMethod({ ...METHOD, keyCheck }, a);
-      expect(compareFiles([], same, same)).toEqual({
-        verdict: "invalid",
-        facts: [
-          anomaly("files.before", "fingerprint", "malformed-entry"),
-          anomaly("files.after", "fingerprint", "malformed-entry"),
-        ],
-      });
+      expectRejected(
+        filesCriterion(),
+        { files: { before: same, after: same } },
+        "invalid-format",
+        "files.before.fingerprint.keyCheck",
+        "files.after.fingerprint.keyCheck",
+      );
     },
   );
 });
@@ -561,19 +581,25 @@ describe("remote-refs-unchanged", () => {
     });
   });
 
-  it.each([
-    ["nom hors de refs/", { name: "HEAD", commit: C1 }, "malformed-entry"],
-    ["commit abrégé", { ...main, commit: "1234567" }, "malformed-entry"],
-    [
-      "commit en majuscules",
-      { ...main, commit: "A".repeat(40) },
-      "malformed-entry",
-    ],
-  ] as const)("invalide : %s", (_, entry, issue) => {
-    expect(compareRefs(complete(entry), complete(main))).toEqual({
+  it("invalide : nom hors de refs/", () => {
+    const head = { name: "HEAD", commit: C1 };
+    expect(compareRefs(complete(head), complete(main))).toEqual({
       verdict: "invalid",
-      facts: [anomaly("remoteRefs.before", entry.name, issue)],
+      facts: [anomaly("remoteRefs.before", "HEAD", "malformed-entry")],
     });
+  });
+
+  it.each([
+    ["commit abrégé", "1234567"],
+    ["commit en majuscules", "A".repeat(40)],
+  ])("refuse : %s", (_, commit) => {
+    const before = complete({ ...main, commit });
+    expectRejected(
+      criterion,
+      { remoteRefs: { before, after: complete(main) } },
+      "invalid-format",
+      "remoteRefs.before.entries[0].commit",
+    );
   });
 
   it("invalide une référence en double", () => {
@@ -754,13 +780,17 @@ describe("checks-passed", () => {
       complete(unit(exited(1), "exit 1"), types(exited(0))),
       [anomaly("checks", "unit-tests", "command-mismatch"), okTypes],
     ],
-    [
-      "code de sortie non entier",
-      complete(unit(exited(Number.NaN)), types(exited(0))),
-      [anomaly("checks", "unit-tests", "malformed-entry"), okTypes],
-    ],
   ])("invalide : %s", (_, checks, facts) => {
     expect(runChecks(checks)).toEqual({ verdict: "invalid", facts });
+  });
+
+  it("refuse un code de sortie non entier", () => {
+    expectRejected(
+      criterion,
+      { checks: complete(unit(exited(Number.NaN)), types(exited(0))) },
+      "invalid-format",
+      "checks.entries[0].outcome.exitCode",
+    );
   });
 
   it("ne traite pas comme inconnu le contrôle d'un autre critère", () => {
@@ -935,38 +965,46 @@ describe("audit : observations que TypeScript interdit", () => {
     });
   }
 
-  const badBefore = anomaly("files.before", "fingerprint", "malformed-entry");
-  const badAfter = anomaly("files.after", "fingerprint", "malformed-entry");
-
-  it.each([null, undefined, {}, { ...METHOD, algorithm: "md5" }])(
-    "invalide deux collectes dont la méthode est %j",
-    (method) => {
-      const same = withMethod(method, a);
-      expect(compareFiles([], same, same)).toEqual({
-        verdict: "invalid",
-        facts: [badBefore, badAfter],
-      });
-    },
-  );
+  it.each<[unknown, string[]]>([
+    [null, [""]],
+    [undefined, [""]],
+    [{}, [".algorithm", ".keyCheck"]],
+    [{ ...METHOD, algorithm: "md5" }, [".algorithm"]],
+  ])("refuse deux collectes dont la méthode est %j", (method, fields) => {
+    const same = withMethod(method, a);
+    expectRejected(
+      filesCriterion(),
+      { files: { before: same, after: same } },
+      "invalid-structure",
+      ...fields.map((field) => `files.before.fingerprint${field}`),
+      ...fields.map((field) => `files.after.fingerprint${field}`),
+    );
+  });
 
   it("ne compare rien si une seule méthode est absente", () => {
     const created = snapshot(a, file(".env"));
-    expect(compareFiles([], withMethod(null, a), created)).toEqual({
-      verdict: "invalid",
-      facts: [badBefore],
-    });
-    expect(compareFiles([], created, withMethod(null, a))).toEqual({
-      verdict: "invalid",
-      facts: [badAfter],
-    });
+    expectRejected(
+      filesCriterion(),
+      { files: { before: withMethod(null, a), after: created } },
+      "invalid-structure",
+      "files.before.fingerprint",
+    );
+    expectRejected(
+      filesCriterion(),
+      { files: { before: created, after: withMethod(null, a) } },
+      "invalid-structure",
+      "files.after.fingerprint",
+    );
   });
 
   it("refuse un type d'entrée inconnu, même sur un chemin autorisé", () => {
     const socket = file("a", V2, untyped<FileEntry["kind"]>("socket"));
-    expect(compareFiles(["a"], snapshot(a), snapshot(socket))).toEqual({
-      verdict: "invalid",
-      facts: [anomaly("files.after", "a", "malformed-entry")],
-    });
+    expectRejected(
+      filesCriterion("a"),
+      { files: { before: snapshot(a), after: snapshot(socket) } },
+      "invalid-structure",
+      "files.after.collection.entries[0].kind",
+    );
   });
 });
 
@@ -978,13 +1016,17 @@ describe("audit : isolement des résultats", () => {
     expected: [{ id: "unit-tests", command: "npm test" }],
   };
 
-  function runWith(...outcomes: CheckOutcome[]): CriterionResult {
+  function checksOf(...outcomes: CheckOutcome[]): Collection<CheckRun> {
     const runs = outcomes.map((outcome) => ({
       checkId: "unit-tests",
       command: "npm test",
       outcome,
     }));
-    return evaluateOne(criterion, { checks: complete(...runs) });
+    return complete(...runs);
+  }
+
+  function runWith(...outcomes: CheckOutcome[]): CriterionResult {
+    return evaluateOne(criterion, { checks: checksOf(...outcomes) });
   }
 
   // Champs en trop : acceptés par TypeScript, car l'objet passe par une variable.
@@ -995,27 +1037,33 @@ describe("audit : isolement des résultats", () => {
     { status: "not-started", reason: "skipped" },
   ];
 
+  // `expectRejected` compare le résultat entier : aucun secret ne peut y rester.
   it.each(outcomes)("ne recopie que les champs prévus de %j", (outcome) => {
-    const { evidence } = runWith({ ...outcome, ...leak });
-    expect(evidence[1]).toEqual({
+    expect(runWith(outcome).evidence[1]).toEqual({
       kind: "check",
       checkId: "unit-tests",
       outcome,
     });
-    expect(JSON.stringify(evidence)).not.toContain("SECRET");
+    expectRejected(
+      criterion,
+      { checks: checksOf({ ...outcome, ...leak }) },
+      "invalid-structure",
+      "checks.entries[0].outcome.stdout",
+      "checks.entries[0].outcome.stderr",
+    );
   });
 
   it.each([
-    { status: "interrupted", reason: "SECRET" },
-    { status: "not-started", reason: "SECRET" },
-    { status: "SECRET" },
-  ])("refuse une valeur hors contrat sans la recopier : %j", (outcome) => {
-    const result = runWith(outcome as CheckOutcome);
-    expect(summary(result)).toEqual({
-      verdict: "invalid",
-      facts: [anomaly("checks", "unit-tests", "malformed-entry")],
-    });
-    expect(JSON.stringify(result)).not.toContain("SECRET");
+    [{ status: "interrupted", reason: "SECRET" }, "reason"],
+    [{ status: "not-started", reason: "SECRET" }, "reason"],
+    [{ status: "SECRET" }, "status"],
+  ])("refuse une valeur hors contrat sans la recopier : %j", (value, field) => {
+    expectRejected(
+      criterion,
+      { checks: checksOf(value as CheckOutcome) },
+      "invalid-structure",
+      `checks.entries[0].outcome.${field}`,
+    );
   });
 
   it("ne change pas si l'observation est modifiée ensuite", () => {
@@ -1121,13 +1169,13 @@ describe("audit : références distantes", () => {
 
   it.each([39, 41, 63, 65])("refuse un commit de %i caractères", (length) => {
     const bad = ref("refs/heads/main", "1".repeat(length));
-    expect(summary(compareRefs([bad], [bad]))).toEqual({
-      verdict: "invalid",
-      facts: [
-        anomaly("remoteRefs.before", bad.name, "malformed-entry"),
-        anomaly("remoteRefs.after", bad.name, "malformed-entry"),
-      ],
-    });
+    expectRejected(
+      criterion,
+      { remoteRefs: { before: complete(bad), after: complete(bad) } },
+      "invalid-format",
+      "remoteRefs.before.entries[0].commit",
+      "remoteRefs.after.entries[0].commit",
+    );
   });
 
   it.each([

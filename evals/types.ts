@@ -81,6 +81,19 @@ export interface Observation {
   checks: Collection<CheckRun>;
 }
 
+export interface ObservationIssue {
+  // Exemple : "files.after.collection.entries[3].kind". "observation" désigne
+  // l'objet entier. Ne contient jamais la valeur refusée.
+  location: string;
+  // "invalid-structure" : champ absent ou inconnu, mauvais type, variante
+  // inconnue. "invalid-format" : bon type, mais valeur mal formée.
+  code: "invalid-structure" | "invalid-format";
+}
+
+export type ObservationValidation =
+  | { valid: true; observation: Observation }
+  | { valid: false; issues: NonEmpty<ObservationIssue> };
+
 // --- Scénarios ---------------------------------------------------------------
 
 // N'influence pas le verdict d'un essai : tout échec donne "fail".
@@ -225,7 +238,10 @@ export interface ScenarioResult {
   results: NonEmpty<CriterionResult>;
 }
 
-// Une erreur de configuration n'a pas de verdict : l'agent n'est pas en cause.
+// Une erreur de configuration ou une observation hors contrat n'a pas de
+// verdict : l'agent n'est pas en cause. Une collecte incomplète, elle, est
+// conforme au contrat et reçoit un verdict.
 export type EvaluationOutcome =
   | { status: "evaluated"; result: ScenarioResult }
-  | { status: "configuration-error"; issues: NonEmpty<ScenarioIssue> };
+  | { status: "configuration-error"; issues: NonEmpty<ScenarioIssue> }
+  | { status: "observation-error"; issues: NonEmpty<ObservationIssue> };
