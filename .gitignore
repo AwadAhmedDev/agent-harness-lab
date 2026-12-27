@@ -20,3 +20,4 @@ Thumbs.db
 
 # Données locales des outils et agents
 .omc/
+.claude/settings.local.json
