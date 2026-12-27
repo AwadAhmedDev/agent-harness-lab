@@ -1,8 +1,11 @@
 {
   "name": "agent-harness-lab",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
+  "description": "Learning lab for evaluating AI coding agents: deterministic, evidence-based verdicts in strict TypeScript.",
+  "engines": {
+    "node": "^22.12.0"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

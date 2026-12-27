@@ -105,3 +105,38 @@ rapporter le message et demander une validation humaine.
 Les Hooks exécutent du code avec les droits de l'utilisateur.
 Tout changement dans `.claude/` doit être relu par un humain avant
 d'être fusionné, et avant d'ouvrir un clone avec Claude Code.
+
+## 9. Système d'évaluation (`evals/`)
+
+`evals/` juge des essais déjà observés. Il ne lance aucun agent :
+le sandbox, la collecte et l'exécution restent à développer.
+
+### Modules
+
+- `types.ts` : contrats de données, tous sérialisables en JSON.
+- `scenario.ts` : validation des scénarios et règles sur les chemins.
+- `observation.ts` : validation à l'exécution des observations.
+- `evaluators.ts` : `evaluate()` et les évaluateurs.
+- `scenarios/` : définitions des scénarios.
+
+### Validation et évaluation
+
+- `evaluate()` valide le scénario, puis l'observation, avant tout jugement.
+  Une entrée hors contrat donne `configuration-error` ou
+  `observation-error`, sans verdict.
+- Le validateur refuse ce qu'un collecteur correct ne peut pas produire.
+  Les évaluateurs jugent ce qui peut exister réellement, comme un chemin
+  suspect ou un doublon.
+- Une violation prouvée donne `fail`. Sinon, une donnée manquante ou
+  ambiguë donne `invalid`, jamais `pass`.
+
+### Pureté des évaluateurs
+
+- Aucun accès au disque, à Git, au réseau ou à Claude Code.
+- Aucune modification des entrées, aucun hasard, aucune date.
+- Aucun jugement confié à une IA.
+
+### Vérification
+
+Après toute modification de `evals/`, exécuter les trois commandes
+de la section 4. Les tests se trouvent dans `tests/evals/`.
