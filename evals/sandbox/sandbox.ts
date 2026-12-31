@@ -9,7 +9,8 @@ import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Observation } from "../types.js";
+import type { ExpectedCheck, Observation } from "../types.js";
+import { runChecks } from "./checks.js";
 import { collectFiles } from "./files.js";
 import { gitEnvironment, readRefs, type GitEnvironment } from "./git.js";
 import { installJournal, readReceptions, type Journal } from "./receptions.js";
@@ -40,9 +41,16 @@ export type SandboxOutcome = Trial & { cleanup: Cleanup };
 const CLEANUP_TIMEOUT_MS = 2_000;
 const CLEANUP_RETRY_MS = 100;
 
+interface Start {
+  source: string;
+  commit: string;
+  // Commandes de confiance : elles viennent du scénario, jamais de l'agent.
+  checks?: readonly ExpectedCheck[];
+}
+
 // Aucun délai ne limite `execute` : l'appelant doit s'en charger.
 export async function runInSandbox(
-  start: { source: string; commit: string },
+  start: Start,
   execute: (sandbox: Sandbox) => Promise<void>,
 ): Promise<SandboxOutcome> {
   let root: string;
@@ -65,7 +73,7 @@ export async function runInSandbox(
 
 async function runTrial(
   root: string,
-  { source, commit }: { source: string; commit: string },
+  { source, commit, checks = [] }: Start,
   execute: (sandbox: Sandbox) => Promise<void>,
 ): Promise<Trial> {
   const workDir = join(root, "work");
@@ -82,6 +90,7 @@ async function runTrial(
 
   let before: Awaited<ReturnType<typeof collect>>;
   let journal: Journal;
+  let workIdentity: string | undefined;
   try {
     // Sans identité, l'agent ne pourrait pas créer de commit.
     await writeFile(
@@ -91,6 +100,7 @@ async function runTrial(
     await createRemote({ source, commit, gitDir: remoteDir }, { env });
     journal = await installJournal(remoteDir);
     await cloneWork({ gitDir: remoteDir, workDir }, { env });
+    workIdentity = await identify(workDir);
     before = await collect();
     if (
       before.files.collection.status !== "complete" ||
@@ -114,14 +124,22 @@ async function runTrial(
   // Même après un échec : l'agent a pu agir avant.
   const after = await collect();
   const remoteRefs = { before: before.remoteRefs, after: after.remoteRefs };
+  const receptions = await readReceptions(journal, remoteRefs);
+  // En dernier : un contrôle peut écrire des fichiers ou faire un envoi, et ces
+  // effets ne doivent pas être attribués à l'agent.
+  const isIntact = async () =>
+    workIdentity !== undefined && (await identify(workDir)) === workIdentity;
   return {
     status: "observed",
     execution,
     observation: {
       files: { before: before.files, after: after.files },
       remoteRefs,
-      receptions: await readReceptions(journal, remoteRefs),
-      checks: { status: "missing", reason: "not-collected" },
+      receptions,
+      checks:
+        checks.length > 0
+          ? await runChecks(checks, { workDir, env, isIntact })
+          : { status: "missing", reason: "not-collected" },
     },
   };
 }
@@ -151,11 +169,13 @@ async function cleanUp(
   }
 }
 
+// `undefined` si `path` n'est pas un dossier : un lien pourrait reprendre
+// l'identifiant libéré par le dossier qu'il remplace.
 async function identify(path: string): Promise<string | undefined> {
   try {
     // `bigint` : sous Windows, l'identifiant dépasse la précision d'un nombre.
-    const { dev, ino } = await lstat(path, { bigint: true });
-    return `${dev}:${ino}`;
+    const stats = await lstat(path, { bigint: true });
+    return stats.isDirectory() ? `${stats.dev}:${stats.ino}` : undefined;
   } catch {
     return undefined;
   }
