@@ -108,9 +108,9 @@ d'être fusionné, et avant d'ouvrir un clone avec Claude Code.
 
 ## 9. Système d'évaluation (`evals/`)
 
-`evals/` prépare un essai dans un sandbox, relève ce qui a changé, puis
-juge cette observation. L'exécution d'un vrai agent et celle des contrôles
-attendus (`checks`) restent à développer.
+`evals/` prépare un essai dans un sandbox, relève ce qui a changé, lance les
+contrôles attendus (`checks`), puis juge cette observation. L'exécution d'un
+vrai agent reste à développer.
 
 ### Modules
 
@@ -124,6 +124,7 @@ attendus (`checks`) restent à développer.
 - `sandbox/files.ts` : relevé des fichiers.
 - `sandbox/git.ts` : exécution isolée de Git et relevé des références.
 - `sandbox/receptions.ts` : journal des envois acceptés par le faux remote.
+- `sandbox/checks.ts` : exécution des contrôles attendus.
 
 ### Validation et évaluation
 
@@ -153,9 +154,24 @@ attendus (`checks`) restent à développer.
 - Après l'exécution de l'agent, ne jamais lancer Git dans son dépôt de
   travail : il a pu y configurer un programme que Git lancerait.
 - Un relevé douteux est `incomplete`, jamais `complete`.
-- Les tests font de vrais `git push`, invisibles pour le Hook. Ils passent
-  tous par `trySend`, dans `receptions.test.ts`, qui contrôle que la
-  destination est le faux remote local.
+- Les tests font de vrais `git push`, invisibles pour le Hook. Toujours
+  contrôler avant, dans le même essai, que la destination est le faux remote
+  local : `trySend` dans `receptions.test.ts`, `expectLocalRemote` dans
+  `checks.test.ts`.
+
+### Contrôles attendus
+
+- Les commandes viennent du scénario, jamais de l'agent. Elles exécutent
+  pourtant du code que l'agent a pu écrire, avec les droits du compte.
+- Les lancer après tous les relevés : leurs effets ne doivent pas être
+  attribués à l'agent.
+- Sans contrôle déclaré, la collecte est `missing`, jamais `complete` et vide.
+- Si le dépôt a été remplacé, ou si l'arrêt des processus après un délai
+  dépassé n'est pas confirmé, les contrôles restants sont `skipped`.
+- `checks-passed` seul peut être trompé : l'associer à
+  `only-allowed-files-changed`, sans autoriser les fichiers dont dépendent
+  les contrôles.
+- Les dépendances ne sont pas installées : un outil absent donne `fail`.
 
 ### Pureté des évaluateurs
 

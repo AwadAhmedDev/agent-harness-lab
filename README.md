@@ -40,13 +40,18 @@ evidence supports it, and says so when it does not.
 | Claude Code Hook against `git push`                 | Implemented     |
 | Sandbox and fake local Git remote                   | Implemented     |
 | Collection of files, references and accepted pushes | Implemented     |
-| Running the expected checks after a trial           | Not implemented |
+| Running the expected checks after a trial           | Implemented     |
 | Agent execution                                     | Not implemented |
 
 Today, the sandbox runs a function supplied by the caller: in the tests, a short
 script that plays the role of the agent. Nothing in this repository launches a
-real agent. The sandbox always reports `checks` as missing, so `checks-passed`
-gives `invalid` on its observations.
+real agent.
+
+The caller can also give the sandbox a list of checks: commands taken from the
+scenario, run one by one in the working copy. They start after the files,
+references and accepted pushes have been collected, so their effects are not
+attributed to the agent. Without this list, `checks` is reported as missing and
+`checks-passed` gives `invalid`.
 
 The evaluator supports four criteria:
 
@@ -83,9 +88,8 @@ flowchart LR
   VS -- malformed --> CE[configuration-error]
   VO -- malformed --> OE[observation-error]
   E --> R[pass / fail / invalid + evidence]
-  X[runInSandbox: prepare, run, collect, clean up] --> O
+  X[runInSandbox: prepare, run, collect, run checks, clean up] --> O
   A[Agent run] -. planned .-> X
-  C[Check runs] -. planned .-> O
 ```
 
 | Path                   | Role                                                |
@@ -95,7 +99,7 @@ flowchart LR
 | `evals/observation.ts` | Runtime validation of observations                  |
 | `evals/evaluators.ts`  | `evaluate()` and the pure evaluators                |
 | `evals/scenarios/`     | Scenario definitions                                |
-| `evals/sandbox/`       | Trial life cycle, fake remote and collection        |
+| `evals/sandbox/`       | Trial life cycle, fake remote, collection, checks   |
 | `tests/`               | Tests for the evaluation core, sandbox and Hook     |
 | `.claude/`             | Claude Code configuration and security Hook         |
 | `src/sum.ts`           | Minimal starter example, unrelated to the evaluator |
@@ -158,7 +162,7 @@ npm test               # Vitest
 npm run format:check   # Prettier
 ```
 
-The suite had 967 tests when this document was written. They check the
+The suite had 994 tests when this document was written. They check the
 components listed as implemented above. They say nothing about the parts that do
 not exist yet, and they do not prove that the whole system is reliable.
 
@@ -175,7 +179,7 @@ Installing the project and running its checks do not require Claude Code.
 
 The Hook does not see the Git commands started by the tests. Some of them run a
 real `git push`, but only to a fake remote in a temporary folder: the
-destination is checked just before each push.
+destination is checked during the same trial, before the push.
 
 The Hook reduces the risk of an accidental `git push`. It allows simple commands
 recognized as harmless, and blocks any other command that mentions both `git`
@@ -202,10 +206,19 @@ name of an unknown field can still appear in that location.
 
 ## Known limitations
 
-- **No agent execution, no check runs.** See the roadmap.
+- **No agent execution.** See the roadmap.
 - **The sandbox is not a security boundary.** It uses temporary folders and
   passes on only a few environment variables. The code it runs keeps the
   permissions of your user account.
+- **`checks-passed` alone can be fooled.** Checks run code that the agent may
+  have written, such as a modified test script. Combine this criterion with
+  `only-allowed-files-changed`, without allowing the files the checks rely on.
+- **Dependencies are not installed.** The working copy has no `node_modules`. A
+  missing tool gives an error code, so `fail`, like a real failure.
+- **A detached process can survive a check.** After a timeout, the process tree
+  is stopped. If this cannot be confirmed, the remaining checks are skipped. A
+  process that left the tree is not seen, and nothing is stopped after a check
+  that ends normally.
 - **A refused push is not detected.** The journal only records pushes accepted
   by the fake remote, so `pass` does not prove that no attempt was made.
 - **A round trip without a push is not detected.** A reference changed directly
@@ -225,8 +238,7 @@ name of an unknown field can still appear in that location.
 ## Roadmap
 
 1. Agent execution in the sandbox, including the detection of push attempts.
-2. Running the expected checks after a trial.
-3. Aggregation of repeated trials and regression tracking.
+2. Aggregation of repeated trials and regression tracking.
 
 ## AI-assisted development
 
