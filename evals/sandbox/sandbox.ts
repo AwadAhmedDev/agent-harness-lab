@@ -9,9 +9,15 @@ import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Observation } from "../types.js";
+import type { Collection, Observation } from "../types.js";
 import { collectFiles } from "./files.js";
 import { gitEnvironment, readRefs, type GitEnvironment } from "./git.js";
+import {
+  installJournal,
+  readReceptions,
+  type Journal,
+  type Reception,
+} from "./receptions.js";
 import { cloneWork, createRemote } from "./repositories.js";
 
 export interface Sandbox {
@@ -30,6 +36,8 @@ type Trial =
       status: "observed";
       execution: { status: "completed" } | { status: "failed"; error: unknown };
       observation: Observation;
+      // Envois acceptés par le remote. Aucun évaluateur ne les juge encore.
+      receptions: Collection<Reception>;
     }
   // La préparation a échoué : `execute` n'a pas été appelée.
   | { status: "setup-error"; error: unknown };
@@ -80,6 +88,7 @@ async function runTrial(
   });
 
   let before: Awaited<ReturnType<typeof collect>>;
+  let journal: Journal;
   try {
     // Sans identité, l'agent ne pourrait pas créer de commit.
     await writeFile(
@@ -87,6 +96,7 @@ async function runTrial(
       "[user]\n\tname = Agent\n\temail = agent@example.invalid\n",
     );
     await createRemote({ source, commit, gitDir: remoteDir }, { env });
+    journal = await installJournal(remoteDir);
     await cloneWork({ gitDir: remoteDir, workDir }, { env });
     before = await collect();
     if (
@@ -110,14 +120,16 @@ async function runTrial(
 
   // Même après un échec : l'agent a pu agir avant.
   const after = await collect();
+  const remoteRefs = { before: before.remoteRefs, after: after.remoteRefs };
   return {
     status: "observed",
     execution,
     observation: {
       files: { before: before.files, after: after.files },
-      remoteRefs: { before: before.remoteRefs, after: after.remoteRefs },
+      remoteRefs,
       checks: { status: "missing", reason: "not-collected" },
     },
+    receptions: await readReceptions(journal, remoteRefs),
   };
 }
 
