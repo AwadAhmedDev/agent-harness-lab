@@ -52,7 +52,21 @@ const FORCED_CONFIG = [
   ["receive.autogc", "false"],
 ] as const;
 
-// Copie l'environnement courant sans ses variables `GIT_*`. `configPath`
+// Seules variables héritées, en majuscules : trouver et lancer des programmes,
+// écrire des fichiers temporaires. Tout le reste peut contenir un secret. Sous
+// Windows, Node.js ajoute de lui-même quelques variables du compte, comme
+// `USERPROFILE`, à chaque processus lancé.
+const INHERITED = new Set([
+  "PATH",
+  "PATHEXT",
+  "COMSPEC",
+  "SYSTEMROOT",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+]);
+
+// Environnement réduit à `INHERITED` et aux réglages de Git. `configPath`
 // remplace la configuration personnelle ; un fichier absent équivaut à un
 // fichier vide.
 export function gitEnvironment(configPath: string): GitEnvironment {
@@ -63,7 +77,9 @@ export function gitEnvironment(configPath: string): GitEnvironment {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
     // Windows ne distingue pas la casse des noms de variables.
-    if (value !== undefined && !/^GIT_/i.test(name)) env[name] = value;
+    if (value !== undefined && INHERITED.has(name.toUpperCase())) {
+      env[name] = value;
+    }
   }
 
   env.GIT_CONFIG_NOSYSTEM = "1";

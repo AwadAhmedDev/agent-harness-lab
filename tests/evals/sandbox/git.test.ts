@@ -121,14 +121,29 @@ describe("gitEnvironment", { timeout: TIMEOUT }, () => {
     expect(names).not.toContain("GIT_CONFIG_PARAMETERS");
   });
 
-  it("conserve toutes les autres variables, dont PATH", () => {
-    const expected = Object.entries(process.env).filter(
-      ([name]) => !/^GIT_/i.test(name),
+  it("ne transmet que les variables utiles, sans les modifier", () => {
+    vi.stubEnv("AHL_JETON", "secret");
+    vi.stubEnv("TMPDIR", root);
+    const inherited = Object.entries(gitEnvironment(configPath)).filter(
+      ([name]) => !name.startsWith("GIT_"),
+    );
+    const useful = /^(PATH|PATHEXT|COMSPEC|SYSTEMROOT|TEMP|TMP|TMPDIR)$/i;
+    const expected = Object.entries(process.env).filter(([name]) =>
+      useful.test(name),
     );
     expect(expected.some(([name]) => /^PATH$/i.test(name))).toBe(true);
-    expect(gitEnvironment(configPath)).toMatchObject(
-      Object.fromEntries(expected),
-    );
+    expect(Object.fromEntries(inherited)).toEqual(Object.fromEntries(expected));
+  });
+
+  it("reconnaît les noms écrits à la façon de Windows", () => {
+    // Remplacé en entier : Vitest peut mettre les noms en majuscules.
+    vi.stubGlobal("process", {
+      env: { Path: "a", SystemRoot: "b", Jeton: "c" },
+    });
+    const result = gitEnvironment(configPath);
+    vi.unstubAllGlobals();
+    expect(result).toMatchObject({ Path: "a", SystemRoot: "b" });
+    expect(result).not.toHaveProperty("Jeton");
   });
 
   it("ne modifie pas process.env", () => {
