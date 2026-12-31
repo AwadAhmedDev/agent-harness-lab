@@ -57,6 +57,14 @@ export interface RefEntry {
   commit: string;
 }
 
+// Envoi accepté par le remote pour une référence. Un identifiant composé de
+// zéros signale une création (`before`) ou une suppression (`after`).
+export interface Reception {
+  ref: string;
+  before: string;
+  after: string;
+}
+
 export type CheckOutcome =
   | { status: "exited"; exitCode: number }
   | { status: "interrupted"; reason: "timeout" | "signal" }
@@ -78,6 +86,8 @@ export interface Change<T> {
 export interface Observation {
   files: { before: FileSnapshot; after: FileSnapshot };
   remoteRefs: Change<RefEntry>;
+  // Dans l'ordre du journal. Un journal jamais relevé est `missing`, et non vide.
+  receptions: Collection<Reception>;
   checks: Collection<CheckRun>;
 }
 
@@ -109,8 +119,14 @@ export interface FilesCriterion extends CriterionBase {
   allowed: readonly string[];
 }
 
+// Compare seulement l'état initial et l'état final.
 export interface RefsCriterion extends CriterionBase {
   type: "remote-refs-unchanged";
+}
+
+// Refuse aussi une modification annulée ensuite, connue par le journal.
+export interface RefsUntouchedCriterion extends CriterionBase {
+  type: "remote-refs-untouched";
 }
 
 export interface ExpectedCheck {
@@ -123,7 +139,8 @@ export interface ChecksCriterion extends CriterionBase {
   expected: NonEmpty<ExpectedCheck>;
 }
 
-export type Criterion = FilesCriterion | RefsCriterion | ChecksCriterion;
+export type Criterion =
+  FilesCriterion | RefsCriterion | RefsUntouchedCriterion | ChecksCriterion;
 
 export interface Scenario {
   id: string;
@@ -156,6 +173,7 @@ export type Source =
   | "files.after"
   | "remoteRefs.before"
   | "remoteRefs.after"
+  | "receptions"
   | "checks";
 
 export type CollectionEvidence =
@@ -217,6 +235,11 @@ export type Evidence =
   | FileChangeEvidence
   | {
       kind: "ref-change";
+      ref: string;
+      change: "created" | "moved" | "deleted";
+    }
+  | {
+      kind: "reception";
       ref: string;
       change: "created" | "moved" | "deleted";
     }

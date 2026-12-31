@@ -16,6 +16,7 @@ import type {
   Observation,
   ObservationIssue,
   ObservationValidation,
+  Reception,
   RefEntry,
 } from "./types.js";
 
@@ -272,6 +273,24 @@ export function validateObservation(input: unknown): ObservationValidation {
     return entry;
   }
 
+  function readReception(
+    value: unknown,
+    location: string,
+  ): Reception | undefined {
+    const record = readObject(value, location);
+    if (!record) return undefined;
+    const prefix = `${location}.`;
+    const commitOf = (field: "before" | "after") =>
+      readFormat(ownValue(record, field), COMMIT_ID, `${prefix}${field}`);
+    const reception: Reception = {
+      ref: readText(ownValue(record, "ref"), `${prefix}ref`),
+      before: commitOf("before"),
+      after: commitOf("after"),
+    };
+    rejectUnknownFields(record, ["ref", "before", "after"], prefix);
+    return reception;
+  }
+
   // --- Contrôles ---
 
   function readExitCode(value: unknown, location: string): number {
@@ -370,13 +389,27 @@ export function validateObservation(input: unknown): ObservationValidation {
       "remoteRefs",
       (value, location) => readCollection(value, location, readRefEntry),
     );
+    const receptions = readCollection(
+      ownValue(record, "receptions"),
+      "receptions",
+      readReception,
+    );
     const checks = readCollection(
       ownValue(record, "checks"),
       "checks",
       readCheckRun,
     );
-    rejectUnknownFields(record, ["files", "remoteRefs", "checks"], "");
-    return files && remoteRefs && checks && { files, remoteRefs, checks };
+    rejectUnknownFields(
+      record,
+      ["files", "remoteRefs", "receptions", "checks"],
+      "",
+    );
+    return (
+      files &&
+      remoteRefs &&
+      receptions &&
+      checks && { files, remoteRefs, receptions, checks }
+    );
   }
 
   const observation = readObservation();
