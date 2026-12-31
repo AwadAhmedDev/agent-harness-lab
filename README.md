@@ -114,6 +114,7 @@ const noFiles = { fingerprint: null, collection: missing };
 const outcome = evaluate(analysisOnly, {
   files: { before: noFiles, after: noFiles },
   remoteRefs: { before: missing, after: missing },
+  receptions: missing,
   checks: missing,
 });
 // outcome.status is "evaluated" and outcome.result.verdict is "invalid":
