@@ -447,6 +447,7 @@ function verdictFor(before: FileSnapshot, after: FileSnapshot): string {
   const observation: Observation = {
     files: { before, after },
     remoteRefs: { before: missing, after: missing },
+    receptions: missing,
     checks: missing,
   };
   expect(validateObservation(observation)).toMatchObject({ valid: true });

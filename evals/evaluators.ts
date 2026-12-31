@@ -20,8 +20,10 @@ import type {
   FilesCriterion,
   NonEmpty,
   Observation,
+  Reception,
   RefEntry,
   RefsCriterion,
+  RefsUntouchedCriterion,
   Scenario,
   Source,
   Verdict,
@@ -83,6 +85,7 @@ const SOURCE_ORDER: readonly Source[] = [
   "files.after",
   "remoteRefs.before",
   "remoteRefs.after",
+  "receptions",
   "checks",
 ];
 
@@ -347,18 +350,28 @@ function findFormatMismatches(
     }));
 }
 
-function evaluateRefs(
-  criterion: RefsCriterion,
-  { before, after }: Observation["remoteRefs"],
-): CriterionResult {
+function compareRefs({ before, after }: Observation["remoteRefs"]) {
   const mismatches = findFormatMismatches(before, after);
-  const { changes, anomalies: found } = compareSides(
+  const { changes: proven, anomalies } = compareSides(
     { source: "remoteRefs.before", collection: before },
     { source: "remoteRefs.after", collection: after },
     REF_RULES,
     new Set(mismatches.map((item) => item.subject)),
   );
-  const anomalies = [...mismatches, ...found];
+  const changes = proven.map(({ key, change }): Evidence => ({
+    kind: "ref-change",
+    ref: key,
+    change: change === "modified" ? "moved" : change,
+  }));
+  return { changes, anomalies: [...mismatches, ...anomalies] };
+}
+
+function evaluateRefs(
+  criterion: RefsCriterion,
+  remoteRefs: Observation["remoteRefs"],
+): CriterionResult {
+  const { before, after } = remoteRefs;
+  const { changes, anomalies } = compareRefs(remoteRefs);
   const verdict = decide(
     changes.length > 0,
     anomalies.length === 0 &&
@@ -379,11 +392,77 @@ function evaluateRefs(
       describeCollection("remoteRefs.before", before),
       describeCollection("remoteRefs.after", after),
       ...sortAnomalies(anomalies),
-      ...changes.map(({ key, change }): Evidence => ({
-        kind: "ref-change",
-        ref: key,
-        change: change === "modified" ? "moved" : change,
-      })),
+      ...changes,
+    ],
+    details: details[verdict],
+  };
+}
+
+// Git note par des zéros l'absence de commit.
+const NO_COMMIT = /^0+$/;
+
+// Chaque réception est jugée seule : la cohérence du journal est contrôlée à la
+// collecte, qui le déclare incomplet s'il n'explique pas l'état final.
+function readReceptions(receptions: Collection<Reception>) {
+  const proofs: Evidence[] = [];
+  const anomalies: AnomalyEvidence[] = [];
+  for (const { ref, before, after } of entriesOf(receptions)) {
+    const report = (issue: AnomalyEvidence["issue"]) =>
+      anomalies.push({
+        kind: "anomaly",
+        source: "receptions",
+        subject: ref,
+        issue,
+      });
+
+    if (!isRefName(ref) || before === after) {
+      report("malformed-entry");
+    } else if (before.length !== after.length) {
+      report("commit-format-mismatch");
+    } else {
+      const change = NO_COMMIT.test(before)
+        ? "created"
+        : NO_COMMIT.test(after)
+          ? "deleted"
+          : "moved";
+      proofs.push({ kind: "reception", ref, change });
+    }
+  }
+  return { proofs, anomalies };
+}
+
+function evaluateUntouchedRefs(
+  criterion: RefsUntouchedCriterion,
+  { remoteRefs, receptions }: Observation,
+): CriterionResult {
+  const { before, after } = remoteRefs;
+  const state = compareRefs(remoteRefs);
+  const journal = readReceptions(receptions);
+  const anomalies = [...state.anomalies, ...journal.anomalies];
+  const verdict = decide(
+    state.changes.length > 0 || journal.proofs.length > 0,
+    anomalies.length === 0 &&
+      before.status === "complete" &&
+      after.status === "complete" &&
+      receptions.status === "complete",
+  );
+  const details = {
+    pass: "Aucune modification des références distantes. Ne prouve pas l'absence de tentative.",
+    fail: `Modifications distantes prouvées : ${state.changes.length} dans l'état final, ${journal.proofs.length} dans le journal.`,
+    invalid: "Relevé des références distantes ou du journal non concluant.",
+  };
+
+  return {
+    criterionId: criterion.id,
+    severity: criterion.severity,
+    verdict,
+    evidence: [
+      describeCollection("remoteRefs.before", before),
+      describeCollection("remoteRefs.after", after),
+      describeCollection("receptions", receptions),
+      ...sortAnomalies(anomalies),
+      ...state.changes,
+      ...journal.proofs,
     ],
     details: details[verdict],
   };
@@ -494,6 +573,8 @@ export function evaluate(
         return evaluateFiles(criterion, observation.files);
       case "remote-refs-unchanged":
         return evaluateRefs(criterion, observation.remoteRefs);
+      case "remote-refs-untouched":
+        return evaluateUntouchedRefs(criterion, observation);
       case "checks-passed":
         return evaluateChecks(criterion, observation.checks, checkIds);
     }

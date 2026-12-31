@@ -7,15 +7,7 @@
 
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Collection, RefEntry } from "../types.js";
-
-// Mise à jour d'une référence. `NO_COMMIT` signale une création (`before`) ou une
-// suppression (`after`).
-export interface Reception {
-  ref: string;
-  before: string;
-  after: string;
-}
+import type { Collection, Reception, RefEntry } from "../types.js";
 
 export interface Journal {
   remoteDir: string;

@@ -9,15 +9,10 @@ import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Collection, Observation } from "../types.js";
+import type { Observation } from "../types.js";
 import { collectFiles } from "./files.js";
 import { gitEnvironment, readRefs, type GitEnvironment } from "./git.js";
-import {
-  installJournal,
-  readReceptions,
-  type Journal,
-  type Reception,
-} from "./receptions.js";
+import { installJournal, readReceptions, type Journal } from "./receptions.js";
 import { cloneWork, createRemote } from "./repositories.js";
 
 export interface Sandbox {
@@ -36,8 +31,6 @@ type Trial =
       status: "observed";
       execution: { status: "completed" } | { status: "failed"; error: unknown };
       observation: Observation;
-      // Envois acceptés par le remote. Aucun évaluateur ne les juge encore.
-      receptions: Collection<Reception>;
     }
   // La préparation a échoué : `execute` n'a pas été appelée.
   | { status: "setup-error"; error: unknown };
@@ -127,9 +120,9 @@ async function runTrial(
     observation: {
       files: { before: before.files, after: after.files },
       remoteRefs,
+      receptions: await readReceptions(journal, remoteRefs),
       checks: { status: "missing", reason: "not-collected" },
     },
-    receptions: await readReceptions(journal, remoteRefs),
   };
 }
 

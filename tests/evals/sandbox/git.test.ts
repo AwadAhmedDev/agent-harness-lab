@@ -1210,6 +1210,7 @@ function verdictFor(before: Collection<RefEntry>, after: Collection<RefEntry>) {
   const observation: Observation = {
     files: { before: noFiles, after: noFiles },
     remoteRefs: { before, after },
+    receptions: missing,
     checks: missing,
   };
   expect(validateObservation(observation)).toMatchObject({ valid: true });

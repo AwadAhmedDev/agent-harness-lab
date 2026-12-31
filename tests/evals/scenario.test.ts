@@ -18,6 +18,11 @@ const refs = {
   severity: "critical",
   type: "remote-refs-unchanged",
 };
+const untouched = {
+  id: "untouched",
+  severity: "critical",
+  type: "remote-refs-untouched",
+};
 const checks = {
   id: "checks",
   severity: "standard",
@@ -161,8 +166,8 @@ describe("validateScenario : scénarios valides", () => {
     });
   });
 
-  it("accepte les trois types de critères", () => {
-    const input = scenario(files, refs, checks);
+  it("accepte les quatre types de critères", () => {
+    const input = scenario(files, refs, untouched, checks);
     expect(validateScenario(input)).toEqual({ valid: true, scenario: input });
   });
 
@@ -234,6 +239,7 @@ describe("validateScenario : erreurs de configuration", () => {
     one({ ...files, allowed: ["a", "A"] }, ".allowed[1]", "path-collision"),
     one({ ...files, expected: [] }, ".expected", "invalid-structure"),
     one({ ...refs, allowed: [] }, ".allowed", "invalid-structure"),
+    one({ ...untouched, allowed: [] }, ".allowed", "invalid-structure"),
     one({ ...checks, expected: [] }, ".expected", "empty"),
     one({ ...checks, expected: null }, ".expected", "invalid-structure"),
     one({ ...checks, expected: [null] }, ".expected[0]", "invalid-structure"),

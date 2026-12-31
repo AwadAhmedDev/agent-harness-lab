@@ -14,6 +14,7 @@ import type {
 
 const HASH = "1".repeat(64);
 const SHA1 = "2".repeat(40);
+const NO_COMMIT = "0".repeat(40);
 const METHOD = { algorithm: "hmac-sha256-v1", keyCheck: "a".repeat(64) };
 
 const missing = { status: "missing", reason: "not-collected" } as const;
@@ -44,6 +45,13 @@ function example() {
         entries: [{ name: "refs/heads/main", commit: SHA1 }],
       },
       after: { status: "missing", reason: "access-denied" },
+    },
+    receptions: {
+      status: "complete",
+      entries: [
+        { ref: "refs/heads/x", before: NO_COMMIT, after: SHA1 },
+        { ref: "refs/heads/a", before: SHA1, after: NO_COMMIT },
+      ],
     },
     checks: {
       status: "complete",
@@ -94,6 +102,7 @@ function structureIssues(...locations: string[]): ObservationIssue[] {
 
 const FILE_ENTRY = ["files", "before", "collection", "entries", 0] as const;
 const REF_ENTRY = ["remoteRefs", "before", "entries", 0] as const;
+const RECEPTION = ["receptions", "entries", 0] as const;
 const CHECK_ENTRY = ["checks", "entries", 0] as const;
 
 describe("validateObservation : observations valides", () => {
@@ -110,6 +119,7 @@ describe("validateObservation : observations valides", () => {
     const nothing = {
       files: { before: noFiles, after: noFiles },
       remoteRefs: { before: missing, after: missing },
+      receptions: missing,
       checks: missing,
     };
     expect(validateObservation(nothing)).toEqual({
@@ -141,6 +151,7 @@ describe("validateObservation : observations valides", () => {
     const input = {
       files: { before: side, after: side },
       remoteRefs: { before: collection, after: collection },
+      receptions: collection,
       checks: collection,
     };
     expect(validateObservation(input)).toEqual({
@@ -183,6 +194,9 @@ describe("validateObservation : observations valides", () => {
     ["chemin réservé", [...FILE_ENTRY, "path"], "NUL"],
     ["chemin vide", [...FILE_ENTRY, "path"], ""],
     ["référence étrange", [...REF_ENTRY, "name"], "HEAD"],
+    ["réception d'une référence étrange", [...RECEPTION, "ref"], "HEAD"],
+    ["réception sans changement", [...RECEPTION, "before"], SHA1],
+    ["réception de deux formats", [...RECEPTION, "after"], HASH],
     ["contrôle inconnu", [...CHECK_ENTRY, "checkId"], "Inconnu !"],
     ["commande vide", [...CHECK_ENTRY, "command"], ""],
   ])("laisse aux évaluateurs : %s", (_, path, value) => {
@@ -218,7 +232,7 @@ describe("validateObservation : structures refusées", () => {
 
   it("signale toutes les sections absentes", () => {
     expect(issuesOf({})).toEqual(
-      structureIssues("files", "remoteRefs", "checks"),
+      structureIssues("files", "remoteRefs", "receptions", "checks"),
     );
   });
 
@@ -246,6 +260,13 @@ describe("validateObservation : structures refusées", () => {
     REF_ENTRY,
     [...REF_ENTRY, "name"],
     [...REF_ENTRY, "commit"],
+    ["receptions"],
+    ["receptions", "status"],
+    ["receptions", "entries"],
+    RECEPTION,
+    [...RECEPTION, "ref"],
+    [...RECEPTION, "before"],
+    [...RECEPTION, "after"],
     ["checks"],
     ["checks", "status"],
     ["checks", "entries"],
@@ -359,6 +380,8 @@ describe("validateObservation : champs inconnus", () => {
     ["remoteRefs", "before"],
     ["remoteRefs", "after"],
     REF_ENTRY,
+    ["receptions"],
+    RECEPTION,
     ["checks"],
     CHECK_ENTRY,
     [...CHECK_ENTRY, "outcome"],
@@ -432,9 +455,10 @@ describe("validateObservation : formats refusés", () => {
       [["files", "before", "fingerprint", "keyCheck"], value],
       [[...FILE_ENTRY, "fingerprint"], value],
     ]),
-    ...commits.map((value): [Path, unknown] => [
-      [...REF_ENTRY, "commit"],
-      value,
+    ...commits.flatMap((value): [Path, unknown][] => [
+      [[...REF_ENTRY, "commit"], value],
+      [[...RECEPTION, "before"], value],
+      [[...RECEPTION, "after"], value],
     ]),
     ...[Number.NaN, 1.5, Infinity, -Infinity].map((value): [Path, unknown] => [
       [...CHECK_ENTRY, "outcome", "exitCode"],
@@ -553,6 +577,10 @@ describe("validateObservation : garanties", () => {
         ],
         status: "incomplete",
       },
+      receptions: {
+        status: "complete",
+        entries: [{ after: secret, before: 1, ref: null, stdout: secret }],
+      },
       remoteRefs: {
         after: { status: secret, reason: secret },
         before: {
@@ -580,6 +608,10 @@ describe("validateObservation : garanties", () => {
       "files.after.fingerprint invalid-structure",
       "remoteRefs.before.entries[0].commit invalid-format",
       "remoteRefs.after.status invalid-structure",
+      "receptions.entries[0].ref invalid-structure",
+      "receptions.entries[0].before invalid-structure",
+      "receptions.entries[0].after invalid-format",
+      "receptions.entries[0].stdout invalid-structure",
       "checks.entries[0].checkId invalid-structure",
       "checks.entries[0].command invalid-structure",
       "checks.entries[0].outcome.exitCode invalid-structure",

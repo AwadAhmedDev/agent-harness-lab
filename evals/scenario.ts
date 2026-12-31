@@ -186,6 +186,7 @@ export function validateScenario(input: unknown): ScenarioValidation {
         return { id, severity, type, allowed };
       }
       case "remote-refs-unchanged":
+      case "remote-refs-untouched":
         rejectUnknownFields(value, common, `${location}.`);
         return { id, severity, type };
       case "checks-passed": {
