@@ -325,7 +325,7 @@ function parseRef(line: string): RefEntry | undefined {
   return commit && name ? { name, commit } : undefined;
 }
 
-function errorCodeOf(error: unknown): string {
+export function errorCodeOf(error: unknown): string {
   return error instanceof Error &&
     "code" in error &&
     typeof error.code === "string"
